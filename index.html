@@ -118,7 +118,7 @@ body.zen{--top:0px}
 <body>
 <div id="top"></div>
 <div id="stage">
-  <div id="board"><canvas id="main"></canvas><canvas id="ink"></canvas><canvas id="pred"></canvas><canvas id="live"></canvas></div>
+  <div id="board"><canvas id="main"></canvas><canvas id="ink"></canvas><canvas id="live"></canvas></div>
   <div id="pdf">
     <div id="grip" title="اسحب لإخفاء أو إظهار الملف"><span></span></div>
     <div id="pdfHead"></div>
@@ -140,7 +140,7 @@ body.zen{--top:0px}
 'use strict';
 const $=id=>document.getElementById(id);
 const HP=Math.PI/2,TAU=Math.PI*2;
-const DPR=Math.min(window.devicePixelRatio||1,2);
+let DPR=Math.min(window.devicePixelRatio||1,2);const DPR_HI=DPR;
 let uidN=Date.now()%1e7;const nid=()=>'i'+(uidN++).toString(36);
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -148,6 +148,8 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 /* ================= icons ================= */
 const IC={
 pen:'<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 7l3 3"/>',
+laser:'<path d="M4 20l9-9"/><circle cx="16.5" cy="7.5" r="3.5" fill="currentColor" opacity=".35"/><circle cx="16.5" cy="7.5" r="1.6" fill="currentColor"/><path d="M16.5 1.5v1.5M22.5 7.5H21M20.7 3.3l-1 1"/>',
+rect:'<rect x="4" y="5" width="16" height="14" rx="1" stroke-dasharray="3 2.5"/>',
 hl:'<path d="M6 21h6"/><path d="M8 17l-2 2"/><path d="M8 17l2 2 9-9-4-4-9 9z"/><path d="M13 6l4 4"/>',
 eraser:'<path d="M7 20h13"/><path d="M4.5 15.5l9-9a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L12 18H7z"/><path d="M9 11l5 5"/>',
 lasso:'<ellipse cx="13" cy="9" rx="8" ry="5" stroke-dasharray="3 2.5"/><path d="M7 13c-2 2-1 5 2 5"/><path d="M9 18l-1 3"/>',
@@ -199,7 +201,7 @@ const PDEF={};PEN_DEFS.forEach(p=>PDEF[p.k]=p);
 const PALETTE=['#1b1f2a','#ffffff','#d93a2b','#e67e22','#f1c40f','#27ae60','#1a3fb0','#2f80ed','#8e44ad','#e84393','#795548','#7f8c8d'];
 const HLPAL=['#ffd400','#7cf06a','#5ad1ff','#ff8ad8','#ffa04a','#c9a7ff'];
 const S={items:[],view:{s:1,tx:0,ty:0},bg:{color:'#ffffff',pat:'none'},tool:'pen',pen:'ball',
- ps:{},eraser:{mode:'partial',size:26},autoShape:true,holdMs:3000,fingerDraw:false,favs:[],
+ ps:{},eraser:{mode:'partial',size:26},selMode:'free',autoShape:true,holdMs:3000,fingerDraw:false,favs:[],
  sel:null,clip:null,ruler:null,prot:null,compass:null,dockOpen:true};
 PEN_DEFS.forEach(p=>S.ps[p.k]={size:p.size,color:p.color,alpha:p.alpha,angle:p.angle||0,follow:false});
 const undoS=[],redoS=[];
@@ -210,18 +212,19 @@ function redo(){if(!redoS.length)return;undoS.push(S.items);S.items=redoS.pop();
 function markDirty(){docDirty=true;setSaveState('غير محفوظ…')}
 
 /* ================= canvas & view ================= */
-const board=$('board'),mainC=$('main'),liveC=$('live'),inkC=$('ink'),predC=$('pred');const pctx=predC.getContext('2d');let predBox=null;
+const board=$('board'),mainC=$('main'),liveC=$('live'),inkC=$('ink'),predC=document.createElement('canvas');const pctx=predC.getContext('2d');let predBox=null;
 const mctx=mainC.getContext('2d',{alpha:false,desynchronized:true});
 const lctx=liveC.getContext('2d',{desynchronized:true});
 const ictx=inkC.getContext('2d',{desynchronized:true});
 let BW=0,BH=0;
 const dirty={main:1,live:1,ink:0};
-function resize(){const r=board.getBoundingClientRect();BW=Math.max(1,r.width);BH=Math.max(1,r.height);
- for(const c of [mainC,liveC,inkC,predC]){c.width=Math.round(BW*DPR);c.height=Math.round(BH*DPR)}dirty.main=dirty.live=1}
+let BR=null;function resize(){const r=board.getBoundingClientRect();BR=r;BW=Math.max(1,r.width);BH=Math.max(1,r.height);
+ for(const c of [mainC,liveC,inkC]){c.width=Math.round(BW*DPR);c.height=Math.round(BH*DPR)}dirty.main=dirty.live=1}
 new ResizeObserver(resize).observe(board);
 const w2s=(x,y)=>[x*S.view.s+S.view.tx,y*S.view.s+S.view.ty];
 const s2w=(x,y)=>[(x-S.view.tx)/S.view.s,(y-S.view.ty)/S.view.s];
-function local(e){const r=board.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
+function local(e){const r=BR||(BR=board.getBoundingClientRect());return [e.clientX-r.left,e.clientY-r.top]}
+addEventListener('scroll',()=>{BR=null},true);
 function visW(){const [a,b]=s2w(0,0),[c,d]=s2w(BW,BH);return [a,b,c,d]}
 const bbHit=(b,v)=>b&&!(b[2]<v[0]||b[0]>v[2]||b[3]<v[1]||b[1]>v[3]);
 let rv=null,fastV=false;
@@ -292,13 +295,13 @@ function renderLive(){const c=lctx;c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,l
  if(S.compass)drawCompass(c);
  if(eraserPos){c.beginPath();c.arc(eraserPos[0],eraserPos[1],S.eraser.size/2/s,0,TAU);c.lineWidth=1.5/s;c.strokeStyle=bgDark()?'#fff':'#333';c.stroke()}
  c.setTransform(DPR,0,0,DPR,0,0);
- if(S.ruler)drawRuler(c,S.ruler);if(S.prot)drawProt(c,S.prot)}
+ if(S.ruler)drawRuler(c,S.ruler);if(S.prot)drawProt(c,S.prot);drawLaser(c)}
 function xf(x,y){const k=selXf.k;return [selXf.ax+(x-selXf.ax)*k+selXf.dx,selXf.ay+(y-selXf.ay)*k+selXf.dy]}
 let frameReq=0;
 function loop(){frameReq=0;if(dirty.main){dirty.main=0;renderMain()}if(dirty.ink){dirty.ink=0;renderInk();renderPred()}if(dirty.live){dirty.live=0;renderLive()}}
 function clearInk(){ictx.setTransform(1,0,0,1,0,0);ictx.clearRect(0,0,inkC.width,inkC.height);clearPred()}
 function clearPred(){if(predBox){pctx.setTransform(1,0,0,1,0,0);pctx.clearRect(...predBox);predBox=null}}
-function renderPred(){clearPred();const c=cur;if(!c||!c.pred||c.line||c.shapePrev||c.it.pts.length<6)return;const a=c.it.pts,n=a.length;const [x1,y1]=w2s(a[n-3],a[n-2]),[x2,y2]=w2s(c.pred[0],c.pred[1]);const r=a[n-1]*S.view.s/2;
+function renderPred(){return;clearPred();const c=cur;if(!c||!c.pred||c.line||c.shapePrev||c.it.pts.length<6)return;const a=c.it.pts,n=a.length;const [x1,y1]=w2s(a[n-3],a[n-2]),[x2,y2]=w2s(c.pred[0],c.pred[1]);const r=a[n-1]*S.view.s/2;
  pctx.setTransform(DPR,0,0,DPR,0,0);const p=new Path2D();capsule(p,x1,y1,r,x2,y2,r);pctx.globalAlpha=c.it.alpha;pctx.fillStyle=c.it.color;pctx.fill(p);
  const m=r+3;predBox=[Math.floor((Math.min(x1,x2)-m)*DPR),Math.floor((Math.min(y1,y2)-m)*DPR),Math.ceil((Math.abs(x2-x1)+2*m)*DPR)+2,Math.ceil((Math.abs(y2-y1)+2*m)*DPR)+2]}
 function emit(c,x,y,w){const q=c.q,P=c.it.pts;q.push([x,y,w]);if(q.length>3)q.shift();const s=S.view.s;
@@ -340,7 +343,7 @@ function onMove(e){const p=local(e);
   if(instAct&&instAct.id===e.pointerId||instAct&&instAct.twoOn){instAct.move(p,e.pointerId,ptrs);return}
   if(gesture&&gesture.k==='pinch'){doPinch();return}
   if(gesture&&gesture.k==='pan'&&gesture.id===e.pointerId){setView(S.view.s,gesture.t0[0]+p[0]-gesture.p0[0],gesture.t0[1]+p[1]-gesture.p0[1]);return}
-  if(cur||erase||lasso||selDrag||compassAct)toolMove(e,p);return}
+  if(cur||erase||lasso||selDrag||compassAct||laser.on)toolMove(e,p);return}
  if(e.pointerType==='touch')return;
  if(instAct){instAct.move(p,e.pointerId);return}
  if(gesture&&gesture.k==='pan'){setView(S.view.s,gesture.t0[0]+p[0]-gesture.p0[0],gesture.t0[1]+p[1]-gesture.p0[1]);return}
@@ -349,19 +352,26 @@ function onMove(e){const p=local(e);
 function onUp(e){const p=local(e);
  if(e.pointerType==='touch'){if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);
   if(instAct){if(ptrs.size===0){instAct.end&&instAct.end();instAct=null}else if(instAct.twoOn){instAct.twoOn=false;instAct.id=[...ptrs.keys()][0];instAct.restart&&instAct.restart(ptrs.get(instAct.id))}return}
-  if(gesture&&gesture.k==='pinch'){if(ptrs.size===1){const [id,q]=[...ptrs][0];gesture={k:'pan',p0:q,t0:[S.view.tx,S.view.ty],id}}else gesture=null;return}
-  if(gesture&&gesture.k==='pan'){const moved=Math.hypot(p[0]-gesture.p0[0],p[1]-gesture.p0[1]);gesture=null;if(moved<6)tapAt(p);return}
-  if(cur||erase||lasso||selDrag||compassAct)toolUp(e,p);return}
+  if(gesture&&gesture.k==='pinch'){const tt=!gesture.moved&&performance.now()-gesture.t<350;if(ptrs.size===1){const [id,q]=[...ptrs][0];gesture={k:'pan',p0:q,t0:[S.view.tx,S.view.ty],id,tt}}else{gesture=null;if(tt)tapUndo()}return}
+  if(gesture&&gesture.k==='pan'){const moved=Math.hypot(p[0]-gesture.p0[0],p[1]-gesture.p0[1]);const tt=gesture.tt;gesture=null;if(moved<6){if(tt){if(moved<12)tapUndo();return}const now=performance.now();if(now-fTap.t<380&&Math.hypot(p[0]-fTap.x,p[1]-fTap.y)<50){fTap.t=0;tapUndo();return}fTap={t:now,x:p[0],y:p[1]};tapAt(p)}return}
+  if(cur||erase||lasso||selDrag||compassAct||laser.on)toolUp(e,p);return}
  if(e.pointerType==='pen')penDown=false;
  if(instAct){instAct.end&&instAct.end();instAct=null;return}
  if(gesture){gesture=null;return}
  toolUp(e,p)}
 function onCancel(e){if(e.pointerType==='touch'){ptrs.delete(e.pointerId);if(!ptrs.size){gesture=null;if(instAct){instAct=null}}}else{if(e.pointerType==='pen')penDown=false;if(cur||erase||lasso||selDrag)toolUp(e,local(e))}}
-function startPinch(){const [a,b]=[...ptrs.values()];gesture={k:'pinch',c0:[(a[0]+b[0])/2,(a[1]+b[1])/2],d0:Math.hypot(a[0]-b[0],a[1]-b[1])||1,s0:S.view.s,t0:[S.view.tx,S.view.ty]}}
-function doPinch(){const [a,b]=[...ptrs.values()];if(!b)return;const g=gesture,c=[(a[0]+b[0])/2,(a[1]+b[1])/2],d=Math.hypot(a[0]-b[0],a[1]-b[1]);const ns=clamp(g.s0*d/g.d0,.08,12);const wx=(g.c0[0]-g.t0[0])/g.s0,wy=(g.c0[1]-g.t0[1])/g.s0;setView(ns,c[0]-wx*ns,c[1]-wy*ns)}
+function startPinch(){const [a,b]=[...ptrs.values()];gesture={k:'pinch',t:performance.now(),moved:false,c0:[(a[0]+b[0])/2,(a[1]+b[1])/2],d0:Math.hypot(a[0]-b[0],a[1]-b[1])||1,s0:S.view.s,t0:[S.view.tx,S.view.ty]}}
+function doPinch(){const [a,b]=[...ptrs.values()];if(!b)return;const g=gesture,c=[(a[0]+b[0])/2,(a[1]+b[1])/2],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(Math.abs(d/g.d0-1)>.05||Math.hypot(c[0]-g.c0[0],c[1]-g.c0[1])>12)g.moved=true;const ns=clamp(g.s0*d/g.d0,.08,12);const wx=(g.c0[0]-g.t0[0])/g.s0,wy=(g.c0[1]-g.t0[1])/g.s0;setView(ns,c[0]-wx*ns,c[1]-wy*ns)}
 board.addEventListener('wheel',e=>{e.preventDefault();const p=local(e);if(e.ctrlKey||e.metaKey)zoomAt(Math.exp(-e.deltaY*.01),p[0],p[1]);else setView(S.view.s,S.view.tx-e.deltaX,S.view.ty-e.deltaY)},{passive:false});
 board.addEventListener('pointerleave',()=>{if(!erase){eraserPos=null;dirty.live=1}});
+const laser={on:false,pts:[],raf:0};
+function laserTick(){if(!laser.raf)laser.raf=requestAnimationFrame(()=>{laser.raf=0;const now=performance.now(),life=laser.on?650:450;while(laser.pts.length&&now-laser.pts[0][2]>life)laser.pts.shift();dirty.live=1;if(laser.pts.length||laser.on)laserTick()})}
+function drawLaser(c){const P=laser.pts;if(!P.length)return;const now=performance.now(),life=laser.on?650:450;c.lineCap='round';c.lineJoin='round';
+ for(let i=1;i<P.length;i++){const a=1-(now-P[i][2])/life;if(a<=0)continue;c.globalAlpha=a;c.strokeStyle='rgba(255,40,40,.35)';c.lineWidth=14;c.beginPath();c.moveTo(P[i-1][0],P[i-1][1]);c.lineTo(P[i][0],P[i][1]);c.stroke();c.strokeStyle='#ff2a2a';c.lineWidth=5;c.stroke();c.strokeStyle='#fff';c.lineWidth=1.6;c.stroke()}
+ c.globalAlpha=1;if(laser.on){const q=P[P.length-1];c.fillStyle='rgba(255,40,40,.35)';c.beginPath();c.arc(q[0],q[1],13,0,TAU);c.fill();c.fillStyle='#ff2a2a';c.beginPath();c.arc(q[0],q[1],6,0,TAU);c.fill()}}
 function cancelAction(revert){if(cur){clearTimeout(cur.holdT);cur=null}lasso=null;if(erase){if(revert&&erase.snap){S.items=erase.snap}erase=null}selDrag=null;selXf=null;compassAct=null;dirty.main=dirty.live=1}
+let fTap={t:0,x:0,y:0};
+function tapUndo(){if(!undoS.length){toast('لا يوجد ما يُتراجع عنه');return}undo();toast('تراجع',[['إعادة',()=>{redo();hideToast()}]],1800)}
 function tapAt(p){if(pasteArmed){doPaste(s2w(...p));return}
  if(S.tool==='lasso'){const it=itemAt(s2w(...p));if(it){S.sel=new Set([it.id]);dirty.live=1;const now=Date.now();if(it.type==='math'&&now-lastTap<400)editMath(it);lastTap=now}else clearSel()}}
 
@@ -369,6 +379,7 @@ function tapAt(p){if(pasteArmed){doPaste(s2w(...p));return}
 function curPen(){return S.tool==='hl'?'hl':S.pen}
 function toolDown(e,p){const w=s2w(...p);
  if(pasteArmed){doPaste(w);return}
+ if(S.tool==='laser'){laser.on=true;laser.pts.push([p[0],p[1],performance.now()]);laserTick();return}
  if(S.tool==='pen'||S.tool==='hl'){if(S.sel)clearSel();startStroke(e,p);return}
  if(S.tool==='eraser'){erase={snap:S.items.slice(),changed:false,last:w};eraserPos=w;eraseAt(w,w);return}
  if(S.tool==='lasso'){
@@ -376,20 +387,23 @@ function toolDown(e,p){const w=s2w(...p);
    if(Math.hypot(w[0]-sb[2]-h,w[1]-sb[3]-h)<20/s){selDrag={k:'scale',w0:w,ax:sb[0],ay:sb[1],dia:Math.hypot(sb[2]-sb[0],sb[3]-sb[1])};selXf={dx:0,dy:0,k:1,ax:sb[0],ay:sb[1]};dirty.main=1;return}
    if(w[0]>sb[0]-h&&w[0]<sb[2]+h&&w[1]>sb[1]-h&&w[1]<sb[3]+h){selDrag={k:'move',w0:w};selXf={dx:0,dy:0,k:1,ax:0,ay:0};dirty.main=1;return}
    clearSel()}
-  lasso={pts:[w[0],w[1]],p0:p};return}
- if(S.tool==='math'){lasso={pts:[w[0],w[1]],p0:p,math:true};return}
+  lasso={pts:[w[0],w[1]],p0:p,w0:w,rect:S.selMode==='rect'};return}
+ if(S.tool==='math'){lasso={pts:[w[0],w[1]],p0:p,w0:w,math:true,rect:S.selMode==='rect'};return}
  if(S.tool==='compass'){compassDown(e,p,w);return}}
 function toolMove(e,p){
- if(cur){lastInput=performance.now();const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];const r=board.getBoundingClientRect();for(const ev of (evs.length?evs:[e]))addPt(ev,[ev.clientX-r.left,ev.clientY-r.top]);return}
+ if(S.tool==='laser'&&laser.on){const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];const r=BR||(BR=board.getBoundingClientRect());for(const ev of (evs.length?evs:[e]))laser.pts.push([ev.clientX-r.left,ev.clientY-r.top,performance.now()]);laserTick();return}
+ if(cur){lastInput=performance.now();const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];const r=BR||(BR=board.getBoundingClientRect());for(const ev of (evs.length?evs:[e]))addPt(ev,[ev.clientX-r.left,ev.clientY-r.top]);if(dirty.ink){renderInk();dirty.ink=0}return}
  if(erase){const w=s2w(...p);eraseAt(erase.last,w);erase.last=w;eraserPos=w;dirty.live=1;return}
+ if(lasso&&lasso.rect){const w=s2w(...p),a=lasso.w0;lasso.pts=[a[0],a[1],w[0],a[1],w[0],w[1],a[0],w[1],a[0],a[1]];lasso.big=Math.hypot(p[0]-lasso.p0[0],p[1]-lasso.p0[1])>8;dirty.live=1;return}
  if(lasso){const w=s2w(...p);const L=lasso.pts;if(Math.hypot(w[0]-L[L.length-2],w[1]-L[L.length-1])*S.view.s>2){L.push(w[0],w[1]);dirty.live=1}return}
  if(selDrag){const w=s2w(...p);if(selDrag.k==='move'){selXf.dx=w[0]-selDrag.w0[0];selXf.dy=w[1]-selDrag.w0[1]}else{const d=Math.hypot(w[0]-selDrag.ax,w[1]-selDrag.ay);selXf.k=clamp(d/selDrag.dia,.05,30)}dirty.live=1;return}
  if(compassAct){compassMove(p);return}}
 function toolUp(e,p){
+ if(laser.on){laser.on=false;laserTick();return}
  if(cur){endStroke(e,p);return}
  if(erase){if(erase.changed){undoS.push(erase.snap);redoS.length=0;markDirty()}erase=null;if(e.pointerType==='touch')eraserPos=null;dirty.live=1;return}
  if(lasso){const L=lasso,moved=Math.hypot(p[0]-L.p0[0],p[1]-L.p0[1]);lasso=null;dirty.live=1;
-  if(L.pts.length<8||moved<4&&L.pts.length<10){tapAt(p);return}
+  if(L.rect?!L.big:(L.pts.length<8||moved<4&&L.pts.length<10)){tapAt(p);return}
   const ids=lassoPick(L.pts,L.math);if(L.math){if(!ids.length){toast('حوّط الكتابة اليدوية للمعادلة');return}openMathFromStrokes(ids);return}
   if(ids.length){S.sel=new Set(ids)}else clearSel();dirty.live=1;return}
  if(selDrag){const X=selXf;const tiny=X&&Math.abs(X.k-1)<.001&&Math.hypot(X.dx,X.dy)*S.view.s<4;commitSelXf();selDrag=null;if(tiny)tapAt(p);return}
@@ -536,8 +550,8 @@ function selCut(){if(!S.sel)return;pushHist();const its=selItems();const q=selBB
 function doPaste(w){if(!S.clip){pasteArmed=false;return}pushHist();const dx=w[0]-S.clip.cx,dy=w[1]-S.clip.cy;const cl=S.clip.items.map(it=>cloneItem(it,dx,dy));S.items.push(...cl);S.sel=new Set(cl.map(c=>c.id));pasteArmed=false;setTool('lasso');dirty.main=dirty.live=1;hideToast()}
 function selDel(){if(!S.sel)return;pushHist();S.items=S.items.filter(it=>!S.sel.has(it.id));clearSel();dirty.main=1}
 const selBar=$('selBar');
-selBar.innerHTML=`<button class="tb" id="sbMove" title="تحريك">${svg('move')}تحريك</button><button class="tb" id="sbDup">${svg('copy')}تكرار</button><button class="tb" id="sbCut">${svg('scissors')}قص</button><button class="tb" id="sbDel" style="color:var(--red)">${svg('trash')}حذف</button>`;
-$('sbDup').onclick=selDup;$('sbCut').onclick=selCut;$('sbDel').onclick=selDel;
+selBar.innerHTML=`<button class="tb" id="sbMove" title="تحريك">${svg('move')}تحريك</button><button class="tb" id="sbDup">${svg('copy')}تكرار</button><button class="tb" id="sbCut">${svg('scissors')}قص</button><button class="tb" id="sbDel" style="color:var(--red)">${svg('trash')}حذف</button><button class="tb" id="sbMath">${svg('math')}معادلة</button>`;
+$('sbDup').onclick=selDup;$('sbMath').onclick=()=>{const ids=selItems().filter(i=>i.type==='stroke').map(i=>i.id);if(!ids.length){toast('حدّد كتابة يدوية أولاً');return}convertDirect(ids)};$('sbCut').onclick=selCut;$('sbDel').onclick=selDel;
 // drag via move button
 $('sbMove').addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();const p=local(e);const w=s2w(...p);selDrag={k:'move',w0:w};selXf={dx:0,dy:0,k:1,ax:0,ay:0};dirty.main=1;const mv=ev=>{const q=s2w(...local(ev));selXf.dx=q[0]-w[0];selXf.dy=q[1]-w[1];dirty.live=1};const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);commitSelXf();selDrag=null};addEventListener('pointermove',mv);addEventListener('pointerup',up)});
 function posSelBar(a,b,c,d){const [sx,sy]=w2s(a,b),[ex]=w2s(c,d);const bw=selBar.offsetWidth||330;selBar.style.display='flex';let x=(sx+ex)/2-bw/2;x=clamp(x,6,BW-bw-6);let y=sy-62;if(y<6)y=w2s(c,d)[1]+20;selBar.style.left=x+'px';selBar.style.top=clamp(y,6,BH-56)+'px'}
@@ -562,7 +576,7 @@ function hitInst(p,pt){
   if(k==='ruler'){inside=Math.abs(lx)<=R.len/2&&Math.abs(ly)<=R.wid/2;if(Math.hypot(lx-(R.len/2-26),ly)<18)knob='rot';else if(Math.hypot(lx+R.len/2-26,ly)<18)knob='len'}
   else{inside=ly<=4&&Math.hypot(lx,ly)<=R.r;if(Math.hypot(lx-R.r*.55,ly+R.r*.32)<18)knob='rot'}
   if(!inside)continue;
-  if(pt==='pen'&&!knob)continue;
+  if(pt==='pen'&&!knob){if(k==='ruler'&&Math.abs(ly)>R.wid/2-15)continue;if(k==='prot'){const d=Math.hypot(lx,ly);if(d<24||d>R.r-28||ly>-15)continue}}
   if(k==='prot'&&pt!=='touch'&&!knob&&Math.hypot(lx,ly)<18)continue;
   return instHandler(R,knob)}return null}
 function instHandler(R,knob){let st;return {
@@ -576,11 +590,11 @@ function instHandler(R,knob){let st;return {
  end(){this.twoOn=false}}}
 function snapAng(a){const d=a*180/Math.PI;const r=Math.round(d/15)*15;return Math.abs(d-r)<1.5?r*Math.PI/180:a}
 function ruleSnap(p,penKey){const half=S.ps[penKey].size/2;
- if(S.ruler){const R=S.ruler;const [lx,ly]=rulerLocal(R,p);if(Math.abs(lx)<=R.len/2+10){const e=Math.abs(ly)-R.wid/2;if(e>-4&&e<28){const sg=Math.sign(ly)||1;return (x,y)=>{const [qx]=rulerLocal(R,[x,y]);return rulerWorld(R,clamp(qx,-R.len/2,R.len/2),sg*(R.wid/2+half+.5))}}}}
+ if(S.ruler){const R=S.ruler;const [lx,ly]=rulerLocal(R,p);if(Math.abs(lx)<=R.len/2+10){const e=Math.abs(ly)-R.wid/2;if(e>-15&&e<28){const sg=Math.sign(ly)||1;return (x,y)=>{const [qx]=rulerLocal(R,[x,y]);return rulerWorld(R,clamp(qx,-R.len/2,R.len/2),sg*(R.wid/2+half+.5))}}}}
  if(S.prot){const R=S.prot;const [lx,ly]=rulerLocal(R,p);const d=Math.hypot(lx,ly);
   if(d<18){return (x,y)=>{const [qx,qy]=rulerLocal(R,[x,y]);let a=Math.atan2(-qy,qx);let deg=Math.round(a*180/Math.PI);const dd=Math.hypot(qx,qy);R.angLbl=((deg%360)+360)%360+'°';dirty.live=1;const ar=deg*Math.PI/180;return rulerWorld(R,Math.cos(ar)*dd,-Math.sin(ar)*dd)}}
-  if(ly>0&&ly<28&&Math.abs(lx)<=R.r+10){return (x,y)=>{const [qx]=rulerLocal(R,[x,y]);return rulerWorld(R,qx,half+.5)}}
-  if(ly<4&&Math.abs(d-R.r)<26&&d>=R.r-4){return (x,y)=>{const [qx,qy]=rulerLocal(R,[x,y]);const a=Math.atan2(qy,qx);const rr=R.r+half+.5;return rulerWorld(R,Math.cos(a)*rr,Math.sin(a)*rr)}}}
+  if(ly>-15&&ly<28&&Math.hypot(lx,ly)>=24&&Math.abs(lx)<=R.r+10){return (x,y)=>{const [qx]=rulerLocal(R,[x,y]);return rulerWorld(R,qx,half+.5)}}
+  if(ly<=-15&&Math.abs(d-R.r)<28){return (x,y)=>{const [qx,qy]=rulerLocal(R,[x,y]);const a=Math.atan2(qy,qx);const rr=R.r+half+.5;return rulerWorld(R,Math.cos(a)*rr,Math.sin(a)*rr)}}}
  return null}
 function toggleInst(k){if(S[k]){S[k]=null}else{const cx=BW/2,cy=BH/2;S[k]=k==='ruler'?{cx,cy,ang:0,len:Math.min(760,BW*.8),wid:64}:{cx,cy:cy+90,ang:0,r:170}}dirty.live=1;buildTop()}
 
@@ -703,7 +717,14 @@ async function recognizeMath(items){const sample=await cap('sample');if(!sample)
  try{const r=await sample(prompt,{images:[blob],modelTier:'default'});let t=(r&&r.text)||'';const m=t.match(/\{[\s\S]*\}/);let latex='';if(m){try{latex=JSON.parse(m[0]).latex||''}catch(e){latex=(m[0].match(/"latex"\s*:\s*"([\s\S]*?)"\s*[,}]/)||[])[1]||'';latex=latex.replace(/\\\\/g,'\\')}}else latex=t;latex=latex.replace(/^\s*\$+|\$+\s*$/g,'').replace(/^```\w*|```$/g,'').trim();return {latex}}
  catch(e){return {err:e&&e.code||'fail',msg:e&&e.message}}}
 let mathCtx=null;
-async function openMathFromStrokes(ids){const items=S.items.filter(it=>ids.includes(it.id));S.sel=new Set(ids);dirty.live=1;
+async function openMathFromStrokes(ids){return convertDirect(ids)}
+async function convertDirect(ids){const items=S.items.filter(it=>ids.includes(it.id));if(!items.length)return;S.sel=new Set(ids);dirty.live=1;
+ const q=selBB();const colors={};items.forEach(i=>colors[i.color]=(colors[i.color]||0)+1);const color=Object.entries(colors).sort((a,b)=>b[1]-a[1])[0][0];
+ toast('جارٍ تحويل الكتابة إلى معادلة…',null,30000);const r=await recognizeMath(items);
+ if(r.err||!r.latex){const msg=r.err==='na'?'التحويل التلقائي يحتاج فتح الصبورة من رابط Claude مع الإنترنت':r.err==='rate_limited'?'الخدمة مشغولة، حاول بعد قليل':'تعذّر التعرف على الكتابة';
+  toast(msg,[['اكتبها يدوياً',()=>{hideToast();mathCtx={mode:'new',ids,bb:q,color};showMathDlg('',false)}]],7000);return}
+ mathCtx={mode:'new',ids,bb:q,color};commitMath(false,r.latex);toast('تم التحويل',[['تعديل',()=>{hideToast();const it=S.items[S.items.length-1];if(it&&it.type==='math')editMath(it)}],['تراجع',()=>{undo();hideToast()}]],6000)}
+async function openMathDialogOld(ids){const items=S.items.filter(it=>ids.includes(it.id));S.sel=new Set(ids);dirty.live=1;
  const q=selBB();const colors={};items.forEach(i=>colors[i.color]=(colors[i.color]||0)+1);const color=Object.entries(colors).sort((a,b)=>b[1]-a[1])[0][0];
  mathCtx={mode:'new',ids,bb:q,color};showMathDlg('',true);
  const r=await recognizeMath(items);if(!mathCtx||mathCtx.ids!==ids)return;
@@ -720,10 +741,10 @@ function showMathDlg(latex,busy){dlg(`<h3>تحويل الكتابة إلى مع�
  $('mOk').onclick=()=>commitMath(false);$('mCancel').onclick=()=>{mathCtx=null;closeDlg()};if($('mKeep'))$('mKeep').onclick=()=>commitMath(true);
  requestAnimationFrame(drawPrev)}
 function drawPrev(){const cv=$('mathPrev');if(!cv)return;const r=cv.getBoundingClientRect();cv.width=r.width*DPR;cv.height=r.height*DPR;const c=cv.getContext('2d');c.fillStyle='#fff';c.fillRect(0,0,cv.width,cv.height);const t=$('mTex').value.trim();if(!t)return;const L=layoutTeX(t);const k=Math.min((cv.width-40)/L.w,(cv.height-30)/(L.h+L.d),DPR*.6);drawMath(c,L,(cv.width-L.w*k)/2,(cv.height-(L.h+L.d)*k)/2,k,'#111')}
-function commitMath(keep){const t=$('mTex').value.trim();if(!t){toast('اكتب المعادلة أولاً');return}const C=mathCtx;mathCtx=null;closeDlg();
+function commitMath(keep,direct){const t=direct||($('mTex')?$('mTex').value.trim():'');if(!t){toast('اكتب المعادلة أولاً');return}const C=mathCtx;mathCtx=null;if(!direct)closeDlg();
  if(C.mode==='edit'){pushHist();S.items=S.items.map(x=>x===C.it?{...x,latex:t,bb:null,_lay:null}:x);dirty.main=1;clearSel();return}
  const L=layoutTeX(t);const q=C.bb;const hh=q[3]-q[1],ww=q[2]-q[0];let k=Math.min(hh/(L.h+L.d),ww*1.3/L.w);k=Math.max(k,.12/S.view.s);
- const it={id:nid(),type:'math',latex:t,x:q[0],y:q[1],k,color:C.color};pushHist();if(keep){it.y=q[3]+12/S.view.s}else S.items=S.items.filter(x=>!C.ids.includes(x.id));S.items.push(it);S.sel=new Set([it.id]);setTool('lasso');dirty.main=dirty.live=1;toast('تمت إضافة المعادلة — انقر عليها مرتين لتعديلها')}
+ const it={id:nid(),type:'math',latex:t,x:q[0],y:q[1],k,color:C.color};pushHist();if(keep){it.y=q[3]+12/S.view.s}else S.items=S.items.filter(x=>!C.ids.includes(x.id));S.items.push(it);S.sel=new Set([it.id]);setTool('lasso');dirty.main=dirty.live=1;if(!direct)toast('تمت إضافة المعادلة — انقر عليها مرتين لتعديلها')}
 
 /* ================= PDF ================= */
 const P={doc:null,name:'',page:1,n:0,zoom:1,w:0,off:0,lastOff:0,crop:false,cropRect:false,task:null,cache:new Map(),fit:1,bytes:null,sx:0,sy:0};
@@ -857,7 +878,7 @@ let dbP=null;function idb(){if(dbP)return dbP;dbP=new Promise((res,rej)=>{try{co
 async function tx(store,mode,fn){const d=await idb();return new Promise((res,rej)=>{const t=d.transaction(store,mode);const s=t.objectStore(store);const r=fn(s);t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error)})}
 const idbGet=(st,k)=>tx(st,'readonly',s=>s.get(k));const idbSet=(st,k,v)=>tx(st,'readwrite',s=>s.put(v,k));const idbPut=(st,v)=>tx(st,'readwrite',s=>s.put(v));const idbDel=(st,k)=>tx(st,'readwrite',s=>s.delete(k)).catch(()=>{});const idbAll=st=>tx(st,'readonly',s=>s.getAll());
 function ser(it){if(it._s)return it._s;const o={};for(const k in it){if(k[0]==='_'||k==='bb')continue;o[k]=it[k]}if(o.pts)o.pts=o.pts.map(v=>Math.round(v*100)/100);try{Object.defineProperty(it,'_s',{value:o,enumerable:false,writable:true})}catch(e){}return o}
-function snapshot(){return {v:1,items:S.items.map(ser),view:S.view,bg:S.bg,ps:S.ps,pen:S.pen,eraser:S.eraser,autoShape:S.autoShape,holdMs:S.holdMs,fingerDraw:S.fingerDraw,favs:S.favs,pdf:P.doc?{name:P.name,page:P.page,zoom:P.zoom,w:P.w,off:P.off,sx:P.sx,sy:P.sy}:null,t:Date.now()}}
+function snapshot(){return {v:1,items:S.items.map(ser),view:S.view,bg:S.bg,ps:S.ps,pen:S.pen,eraser:S.eraser,autoShape:S.autoShape,holdMs:S.holdMs,fast:S.fast,selMode:S.selMode,fingerDraw:S.fingerDraw,favs:S.favs,pdf:P.doc?{name:P.name,page:P.page,zoom:P.zoom,w:P.w,off:P.off,sx:P.sx,sy:P.sy}:null,t:Date.now()}}
 let saving=false,storageOk=true;
 let lastInput=0;
 async function save(force){if(saving||!docDirty)return;if(!force&&(cur||penDown||performance.now()-lastInput<2000))return;saving=true;docDirty=false;try{await idbSet('kv','doc',snapshot());setSaveState('محفوظ ✓')}catch(e){storageOk=false;setSaveState('الحفظ التلقائي غير متاح')}saving=false}
@@ -866,25 +887,26 @@ function setSaveState(t){const e=$('saveState');if(e&&e.textContent!==t)e.textCo
 setInterval(save,3000);addEventListener('visibilitychange',()=>{if(document.hidden){docDirty=true;save(true)}});addEventListener('pagehide',()=>{docDirty=true;save(true)});
 async function restore(){let d=null;try{d=await idbGet('kv','doc')}catch(e){setSaveState('الحفظ التلقائي غير متاح');return}if(!d)return;
  S.items=(d.items||[]).map(x=>({...x}));if(d.view)Object.assign(S.view,d.view);if(d.bg)S.bg=d.bg;if(d.ps)for(const k in d.ps)if(S.ps[k])Object.assign(S.ps[k],d.ps[k]);if(d.pen&&PDEF[d.pen])S.pen=d.pen;if(d.eraser)S.eraser=d.eraser;
- ['autoShape','holdMs','fingerDraw'].forEach(k=>{if(d[k]!=null)S[k]=d[k]});S.favs=d.favs||[];setView(S.view.s,S.view.tx,S.view.ty);dirty.main=1;docDirty=false;
+ ['autoShape','holdMs','fingerDraw','fast','selMode'].forEach(k=>{if(d[k]!=null)S[k]=d[k]});S.favs=d.favs||[];setView(S.view.s,S.view.tx,S.view.ty);dirty.main=1;docDirty=false;
  if(d.pdf){try{const buf=await idbGet('kv','pdf');if(buf)await loadPdf(buf,d.pdf.name,d.pdf.page,d.pdf)}catch(e){}}
- buildTop();buildDock();setSaveState(S.items.length?'تمت استعادة عملك ✓':'محفوظ ✓')}
+ if(S.fast)applyFast();buildTop();buildDock();setSaveState(S.items.length?'تمت استعادة عملك ✓':'محفوظ ✓')}
 
 /* ================= UI ================= */
 function toolBtn(id,icon,title,on,flag){return `<button class="tb${on?' on':''}${flag?' flag':''}" id="${id}" title="${title}" aria-label="${title}">${svg(icon)}</button>`}
 function buildTop(){const t=S.tool;$('top').innerHTML=
- toolBtn('tPen','pen','الأقلام',t==='pen')+toolBtn('tHl','hl','التظليل',t==='hl')+toolBtn('tEr','eraser','الممحاة',t==='eraser')+toolBtn('tLasso','lasso','التحديد الحر',t==='lasso')+
+ toolBtn('tPen','pen','الأقلام',t==='pen')+toolBtn('tHl','hl','التظليل',t==='hl')+toolBtn('tLaser','laser','قلم التأشير',t==='laser')+toolBtn('tEr','eraser','الممحاة',t==='eraser')+toolBtn('tLasso',S.selMode==='rect'?'rect':'lasso','التحديد (اضغط مرة أخرى للنوع)',t==='lasso')+
  '<span class="sep"></span>'+toolBtn('tRuler','ruler','المسطرة',!!S.ruler)+toolBtn('tProt','prot','المنقلة',!!S.prot)+toolBtn('tComp','compass','الفرجار',t==='compass')+toolBtn('tShape','shapes','التعرف التلقائي على الأشكال',false,S.autoShape)+toolBtn('tMath','math','تحويل الكتابة إلى معادلة',t==='math')+
  '<span class="sep"></span>'+toolBtn('tPdf','pdf','ملف PDF',P.doc&&P.off<P.w*.5)+toolBtn('tBg','bg','خلفية الصبورة')+toolBtn('tRec','rec','تسجيل المحاضرة',!!REC.mr)+
  '<span class="sp"></span><span id="saveState"></span>'+toolBtn('tUndo','undo','تراجع')+toolBtn('tRedo','redo','إعادة')+`<button class="tb" id="zoomBtn" title="الرجوع إلى 100%">${Math.round(S.view.s*100)}%</button>`+toolBtn('tMenu','menu','المزيد')+toolBtn('tZen','hide','إخفاء القوائم');
  const on=(id,f)=>$(id).onclick=f;
- on('tPen',()=>{if(S.tool==='pen'){S.dockOpen=!S.dockOpen;buildDock()}setTool('pen')});on('tHl',()=>setTool('hl'));on('tEr',e=>{if(S.tool==='eraser')eraserPop(e.currentTarget);setTool('eraser')});on('tLasso',()=>setTool('lasso'));
+ on('tPen',()=>{if(S.tool==='pen'){S.dockOpen=!S.dockOpen;buildDock()}setTool('pen')});on('tHl',()=>setTool('hl'));on('tLaser',()=>{setTool('laser');toast('قلم التأشير: يظهر أثر أحمر يختفي تلقائياً ولا يُحفظ')});on('tEr',e=>{if(S.tool==='eraser')eraserPop(e.currentTarget);setTool('eraser')});on('tLasso',e=>{if(S.tool==='lasso')selPop(e.currentTarget);setTool('lasso')});
  on('tRuler',()=>toggleInst('ruler'));on('tProt',()=>toggleInst('prot'));on('tComp',()=>{setTool('compass');toast('اضغط لتثبيت رأس الفرجار واسحب لتحديد نصف القطر، ثم ارسم القوس')});
  on('tShape',()=>{S.autoShape=!S.autoShape;buildTop();toast(S.autoShape?'التعرف التلقائي على الأشكال: مفعّل':'التعرف التلقائي على الأشكال: متوقف');docDirty=true});
  on('tMath',()=>{setTool('math');toast('حوّط المعادلة المكتوبة بخط اليد لتحويلها')});on('tPdf',pdfToggle);on('tBg',e=>bgPop(e.currentTarget));on('tRec',e=>{if(REC.mr){stopRec()}else recPop(e.currentTarget)});
  on('tUndo',undo);on('tRedo',redo);on('zoomBtn',()=>{const cx=BW/2,cy=BH/2;const [wx,wy]=s2w(cx,cy);setView(1,cx-wx,cy-wy)});on('tMenu',e=>menuPop(e.currentTarget));on('tZen',()=>{document.body.classList.add('zen');setTimeout(resize,30)});
  setSaveState(storageOk?(docDirty?'غير محفوظ…':'محفوظ ✓'):'الحفظ التلقائي غير متاح')}
 $('zenBtn').innerHTML=svg('show');$('zenBtn').onclick=()=>{document.body.classList.remove('zen');setTimeout(resize,30)};
+function applyFast(){DPR=S.fast?1:DPR_HI;resize();if(P.doc){P.cache.clear();renderPdf()}}
 function setTool(t){S.tool=t;if(t!=='lasso'&&t!=='math')clearSel();if(t!=='eraser'){eraserPos=null}if(t!=='compass'&&S.compass&&!compassAct){S.compass=null}liveC.style.cursor=t==='lasso'||t==='math'?'default':'crosshair';buildTop();buildDock();dirty.live=1}
 function buildDock(){const d=$('dock');const hl=S.tool==='hl';const showPen=S.tool==='pen'||hl||S.tool==='compass';d.style.display=showPen?'flex':'none';if(!showPen)return;
  const k=hl?'hl':S.pen,st=S.ps[k],def=PDEF[k];const pens=hl?[PDEF.hl]:PEN_DEFS.filter(p=>!p.hl);const pal=hl?HLPAL:PALETTE;
@@ -906,6 +928,7 @@ const pop=$('pop');
 function showPop(anchor,html){pop.innerHTML=html;pop.style.display='block';const r=anchor.getBoundingClientRect();const pw=pop.offsetWidth;let x=r.left+r.width/2-pw/2;x=clamp(x,8,innerWidth-pw-8);pop.style.left=x+'px';pop.style.top=(r.bottom+8)+'px'}
 function hidePop(){pop.style.display='none'}
 document.addEventListener('pointerdown',e=>{if(pop.style.display==='block'&&!pop.contains(e.target)&&!e.target.closest('#top'))hidePop()},true);
+function selPop(a){showPop(a,`<h4>نوع التحديد</h4><div class="grid"><button class="chip${S.selMode==='free'?' on':''}" data-m="free">حر</button><button class="chip${S.selMode==='rect'?' on':''}" data-m="rect">مستطيل</button></div>`);pop.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{S.selMode=b.dataset.m;hidePop();buildTop();docDirty=true})}
 function eraserPop(a){const m=S.eraser.mode;showPop(a,`<h4>نوع الممحاة</h4><div class="grid"><button class="chip${m==='partial'?' on':''}" data-m="partial">جزئية</button><button class="chip${m==='whole'?' on':''}" data-m="whole">كلية (عنصر كامل)</button><button class="chip${m==='hl'?' on':''}" data-m="hl">التظليل فقط</button></div><label class="ctl">الحجم<input type="range" id="eS" min="6" max="120" value="${S.eraser.size}"><output id="eO">${S.eraser.size}</output></label><p class="muted" style="margin:10px 0 0">الكلية تحذف الخط أو العنصر كاملاً عند لمسه، والجزئية تمسح ما تمر عليه فقط.</p>`);
  pop.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{S.eraser.mode=b.dataset.m;eraserPop(a);docDirty=true});$('eS').oninput=e=>{S.eraser.size=+e.target.value;$('eO').textContent=S.eraser.size;docDirty=true}}
 const BGS=[['#ffffff','أبيض'],['#141518','أسود'],['#1f4d3a','أخضر'],['#4a4e55','رمادي'],['#163a63','أزرق'],['#f6f1e4','ورقي']];
@@ -918,13 +941,13 @@ function recPop(a){showPop(a,`<h4>تسجيل المحاضرة</h4><p class="mute
 function menuPop(a){const ic=n=>svg(n).replace('<svg','<svg style="width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"');
  showPop(a,`<button class="item" id="mImg">${ic('image')} إدراج صورة</button><button class="item" id="mPng">${ic('image')} تصدير الصبورة كصورة</button><button class="item" id="mRecs">${ic('film')} التسجيلات</button><button class="item" id="mNew">${ic('newb')} صبورة جديدة</button>
  <h4 style="margin-top:12px">الإعدادات</h4><label class="ctl" style="width:100%">مدة الضغط لتحويل الخط<input type="range" id="sHold" min="0.4" max="3" step="0.1" value="${S.holdMs/1000}"><output id="oHold">${(S.holdMs/1000).toFixed(1)} ث</output></label>
- <div class="grid" style="margin-top:8px"><button class="chip${S.fingerDraw?' on':''}" id="sFinger">الكتابة بالإصبع</button></div><button class="item" id="mHelp">${ic('help')} طريقة الاستخدام</button>`);
+ <div class="grid" style="margin-top:8px"><button class="chip${S.fingerDraw?' on':''}" id="sFinger">الكتابة بالإصبع</button><button class="chip${S.fast?' on':''}" id="sFast">وضع السرعة القصوى</button></div><button class="item" id="mHelp">${ic('help')} طريقة الاستخدام</button>`);
  $('mImg').onclick=()=>{hidePop();$('imgFile').click()};$('mPng').onclick=()=>{hidePop();exportPng()};$('mRecs').onclick=()=>{hidePop();showRecs()};
  $('mNew').onclick=()=>{hidePop();if(!S.items.length)return;pushHist();S.items=[];clearSel();dirty.main=1;toast('صبورة جديدة — يمكنك التراجع',[['تراجع',()=>{undo();hideToast()}]],6000)};
  $('sHold').oninput=e=>{S.holdMs=Math.round(+e.target.value*1000);$('oHold').textContent=(+e.target.value).toFixed(1)+' ث';docDirty=true};
- $('sFinger').onclick=()=>{S.fingerDraw=!S.fingerDraw;penSeen=false;menuPop(a);docDirty=true};$('mHelp').onclick=()=>{hidePop();help()}}
+ $('sFast').onclick=()=>{S.fast=!S.fast;applyFast();menuPop(a);docDirty=true;toast(S.fast?'وضع السرعة القصوى: دقة عرض أقل وكتابة أسرع':'دقة العرض الكاملة')};$('sFinger').onclick=()=>{S.fingerDraw=!S.fingerDraw;penSeen=false;menuPop(a);docDirty=true};$('mHelp').onclick=()=>{hidePop();help()}}
 function help(){dlg(`<h3>طريقة الاستخدام</h3><div class="muted" style="font-size:15px;line-height:1.9;color:var(--ink)">
-<p>• <b>القلم</b> يكتب، و<b>الإصبعان</b> يكبّران ويحركان الصبورة. راحة اليد تُتجاهل أثناء الكتابة بالقلم.</p>
+<p>• <b>القلم</b> يكتب، و<b>الإصبعان</b> يكبّران ويحركان الصبورة. <b>نقرتان بالإصبع</b> أو <b>نقرة بإصبعين</b> = تراجع. راحة اليد تُتجاهل أثناء الكتابة بالقلم.</p>
 <p>• <b>خط مستقيم:</b> ارسم ثم أبقِ القلم مضغوطاً ${(S.holdMs/1000).toFixed(1)} ثانية في النهاية؛ يتحول إلى خط ويمكنك تحريك طرفه قبل الرفع. يلتصق الخط بالأفقي والعمودي و45° وبالتوازي والتعامد مع الخطوط الموجودة.</p>
 <p>• <b>الأشكال:</b> ارسم دائرة أو مربعاً أو مستطيلاً أو مثلثاً أو سهماً وسيتحول تلقائياً؛ اضغط الشريط الظاهر لإبقاء الرسم اليدوي.</p>
 <p>• <b>المسطرة والمنقلة:</b> حرّكها بإصبع، ودوّرها بإصبعين أو بالمقبض الأزرق. ابدأ الكتابة قرب الحافة ليُرسم الخط عليها. ابدأ من مركز المنقلة لرسم زاوية بدقة درجة.</p>
